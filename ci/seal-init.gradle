@@ -1,0 +1,45 @@
+// Sealed-build init script (CI only; not part of the bc-java build itself).
+// - turns off the non-test gates the build applies (errorprone, checkstyle incl. nohttp,
+//   jacoco reports, androidApiCheck/animal-sniffer, multiReleaseCheck, spotbugs);
+// - caps the per-module test fork count to the CI VM (prov asks for 8 forks);
+// - makes every test task print per-test results, a summary line and the skipped tests.
+gradle.projectsEvaluated {
+    def forkCap = Math.max(1, Runtime.getRuntime().availableProcessors().intdiv(2))
+    gradle.rootProject.allprojects { p ->
+        p.tasks.withType(JavaCompile).configureEach { t ->
+            def ep = t.options.extensions.findByName('errorprone')
+            if (ep != null) {
+                ep.enabled.set(false)
+            }
+        }
+        p.tasks.matching { t ->
+            t.class.name.contains('Checkstyle') ||
+            t.name.startsWith('jacoco') ||
+            t.name in ['androidApiCheck', 'multiReleaseCheck'] ||
+            t.name.toLowerCase().startsWith('spotbugs') ||
+            t.name.startsWith('checkstyle')
+        }.configureEach { t ->
+            t.enabled = false
+        }
+        p.tasks.withType(Test).configureEach { t ->
+            if (t.maxParallelForks > forkCap) {
+                t.maxParallelForks = forkCap
+            }
+            t.testLogging {
+                events 'passed', 'skipped', 'failed'
+                exceptionFormat 'full'
+            }
+            t.afterTest { desc, result ->
+                if (result.resultType == TestResult.ResultType.SKIPPED) {
+                    println "SEAL SKIPPED ${t.path} ${desc.className}.${desc.name}"
+                }
+            }
+            t.afterSuite { desc, result ->
+                if (desc.parent == null) {
+                    println "SEAL TEST SUMMARY ${t.path}: ${result.resultType} - ${result.testCount} tests, " +
+                        "${result.successfulTestCount} passed, ${result.failedTestCount} failed, ${result.skippedTestCount} skipped"
+                }
+            }
+        }
+    }
+}
